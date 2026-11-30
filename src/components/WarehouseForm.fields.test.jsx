@@ -93,7 +93,7 @@ describe('Scout structured form', () => {
     expect(JSON.stringify(payload)).not.toContain('"kind"');
     expect(localStorage.getItem(key)).toBeNull();
     expect(screen.queryByText('Nearest Bus Transport')).toBeNull();
-  }, 30000);
+  }, 60000);
 
   it('restores a checked power draft and submits the existing Power string field', async () => {
     draft({ powerKva: '125 HP' });

@@ -11,6 +11,9 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.js'],
     css: false,
+    // Full-form jsdom interactions are expensive with coverage enabled.
+    maxWorkers: 1,
+    testTimeout: 15000,
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],
