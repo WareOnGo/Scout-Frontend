@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { startServer } from './server.mjs';
 import { completePptForm } from '../src/test/pptFormFixture.js';
+import { btsForm, btsOptionalPaths } from '../src/test/btsFormFixture.js';
 
 let server;
 const draftKey = 'warehouseForm:draft:v1';
@@ -138,6 +139,23 @@ async function verifyStored(request, receipt, expected, autoApproved = false) {
 for (const width of [320, 390, 1280]) {
   test.describe(`at ${width}px`, () => {
     test.use({ viewport: { width, height: 900 }, isMobile: width < 768, hasTouch: width < 768 });
+    test('BTS requires land size and submits blank building answers through approval', async ({ page, request }) => {
+      const row = btsForm();
+      await restore(page, { ...Object.fromEntries(btsOptionalPaths.map(path => [path.split('.').at(-1), null])),
+        ...row, ...row.warehouseData, uploadedBy: 'E2ESCOUT', handoverType: 'Variable', handoverLeadUnit: 'Months',
+        land_parcel_size: '' }, 2);
+      await next(page);
+      await expect(field(page, 'land_parcel_size')).toHaveAttribute('aria-invalid', 'true');
+      await expect(field(page, 'clearHeightFt')).toHaveAttribute('aria-invalid', 'false');
+      await field(page, 'land_parcel_size').fill('2');
+      await field(page, 'land_parcel_size').scrollIntoViewIfNeeded();
+      await page.screenshot({ path: test.info().outputPath(`bts-scout-${width}.png`) });
+      const created = await submit(page);
+      await verifyStored(request, created, { warehouseType: 'BTS', land_parcel_size: '2 acres', ratePerSqft: '', compliances: '',
+        clearHeightFt: null, handoverType: 'VARIABLE', handoverLeadValue: 9, handoverLeadUnit: 'MONTHS', handoverDate: null });
+      const saved = await server.prisma.stagedWarehouse.findUnique({ where: { id: created.submissionId } });
+      expect(saved).toMatchObject({ fireNocAvailable: null, fireSafetyMeasures: null, powerKva: null });
+    });
     test('a fresh Fixed submission persists through real API, PostgreSQL and approval', async ({ page, request }) => {
       await fillFreshForm(page);
       const values = { availability: 'Yes', availabilityLastReviewedOn: '2025-01-10',

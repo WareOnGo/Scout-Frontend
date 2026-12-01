@@ -1,5 +1,5 @@
 import { pptFormErrors } from '../utils/pptFormValidation';
-import { pptFieldRequired, pptFormSnapshot } from '../utils/pptFormPolicy';
+import { BTS_OPTIONAL_FIELDS, pptFieldRequired, pptFormSnapshot } from '../utils/pptFormPolicy';
 import { useState, useEffect, useCallback, useRef, useId } from 'react';
 import FileUpload from './FileUpload';
 import './WarehouseForm.css';
@@ -638,7 +638,13 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
     }
     if (field === 'contactNumber') setContactTouched(true);
     // Clear error on change
-    if (errors[field] || availabilityChanged) {
+    if (field === 'warehouseType') {
+      const nextErrors = pptFormErrors({ ...values, warehouseType: val }, formBaseline || initialData);
+      setErrors(prev => ({ ...prev, warehouseType: null,
+        ...Object.fromEntries([...BTS_OPTIONAL_FIELDS, 'land_parcel_size']
+          .filter(key => prev[key]).map(key => [key, nextErrors[key] || null])),
+      }));
+    } else if (errors[field] || availabilityChanged) {
       setErrors(prev => ({
         ...prev, [field]: null,
         ...(availabilityChanged ? { availabilityLastReviewedOn: null } : {}),
@@ -660,7 +666,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
     setErrors(prev => ({ ...prev, state: null, city: null }));
   };
 
-  const pptRequired = key => pptFieldRequired(formBaseline || initialData, key);
+  const pptRequired = key => pptFieldRequired(formBaseline || initialData, key, values);
 
   // ── Validation ──────────────────────────────────────────────────────────────
 
@@ -704,9 +710,9 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
         e.totalSpaceSqft = 'Space values must be whole numbers (no decimals)';
       }
     }
-    if (fields.includes('ratePerSqft') && !values.ratePerSqft && values.ratePerSqft !== 0) e.ratePerSqft = 'Rate per sq ft is required';
+    if (fields.includes('ratePerSqft') && pptRequired('ratePerSqft') && !values.ratePerSqft && values.ratePerSqft !== 0) e.ratePerSqft = 'Rate per sq ft is required';
     if (fields.includes('uploadedBy') && !values.uploadedBy?.trim()) e.uploadedBy = 'Uploaded by is required';
-    if (fields.includes('compliances') && !values.compliances) e.compliances = 'Compliance info is required';
+    if (fields.includes('compliances') && pptRequired('compliances') && !values.compliances) e.compliances = 'Compliance info is required';
 
     if (fields.includes('chargeableArea') && values.chargeableArea !== '' && values.chargeableArea != null) {
       const n = Number(values.chargeableArea);
@@ -849,7 +855,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
         clearHeightFt: submissionValues.clearHeightFt ? String(submissionValues.clearHeightFt) : null,
         compliances: submissionValues.compliances,
         otherSpecifications: submissionValues.otherSpecifications || null,
-        ratePerSqft: submissionValues.ratePerSqft !== '' && submissionValues.ratePerSqft != null ? String(submissionValues.ratePerSqft) : null,
+        ratePerSqft: submissionValues.ratePerSqft !== '' && submissionValues.ratePerSqft != null ? String(submissionValues.ratePerSqft) : '',
         availability: submissionValues.availability || null,
         availabilityLastReviewedOn: submissionValues.availabilityLastReviewedOn || null,
         status: submissionValues.status || null,
@@ -1270,7 +1276,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
 
               {row(<>
                 {col(
-                  <MeasurementField field="land_parcel_size" value={values.land_parcel_size} onChange={set('land_parcel_size')} error={errors.land_parcel_size} />,
+                  <MeasurementField required={pptRequired('land_parcel_size')} field="land_parcel_size" value={values.land_parcel_size} onChange={set('land_parcel_size')} error={errors.land_parcel_size} />,
                   true)}
                 {col(
                   <MeasurementField field="builtup_area" value={values.builtup_area} onChange={set('builtup_area')} error={errors.builtup_area} />,
@@ -1421,7 +1427,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
           {/* ── Compliances ─────────────────────────────────────── */}
           <div className={currentStep === 3 ? '' : 'step-hidden'}>
             <Section title="Compliances">
-              <Field label="Compliances" required error={errors.compliances}>
+              <Field label="Compliances" required={pptRequired('compliances')} error={errors.compliances}>
                 <TextAreaInput mobile={m} value={values.compliances} onChange={set('compliances')} placeholder="Please only mention conversion-related and Fire NOC-related status." rows={m ? 3 : 2} />
               </Field>
 
@@ -1470,7 +1476,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
             <Section title="Commercials">
               {row(
                 col(
-                  <Field label="Rate per sq ft" required error={errors.ratePerSqft}>
+                  <Field label="Rate per sq ft" required={pptRequired('ratePerSqft')} error={errors.ratePerSqft}>
                     <TextInput mobile={m} value={values.ratePerSqft} onChange={set('ratePerSqft')} placeholder="Rate per sq ft" data-field="ratePerSqft" />
                   </Field>,
                   true)
