@@ -3,13 +3,14 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { btsForm, btsOptionalPaths } from '../test/btsFormFixture';
 import { completePptForm } from '../test/pptFormFixture';
 import WarehouseForm from './WarehouseForm';
+import { nextButton, stepButton } from '../test/formNavigation';
 vi.mock('../services/warehouseService', () => ({ warehouseService: { getPresignedUrl: vi.fn() } }));
 const input = key => key === 'compliances' ? screen.getByPlaceholderText('Please only mention conversion-related and Fire NOC-related status.')
   : document.querySelector(`[data-field="${key}"]`);
 const change = (key, value) => fireEvent.change(input(key), { target: { value } });
 const requiredMark = key => input(key).closest('fieldset, .form-field').querySelector('.form-required');
-const go = title => fireEvent.click(screen.getByRole('button', { name: `Go to ${title}` }));
-const next = () => fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+const go = title => fireEvent.click(stepButton(`Go to ${title}`));
+const next = () => fireEvent.click(nextButton());
 async function open(row = btsForm()) {
   const onSubmit = vi.fn().mockResolvedValue({});
   await act(async () => render(<WarehouseForm visible initialData={row ? { ...row, id: 123, WarehouseData: row.warehouseData } : null}
@@ -50,11 +51,11 @@ test('the BTS step flow permits blank building, compliance and rate answers whil
   next();
   expect(input('land_parcel_size')).toHaveAttribute('aria-invalid', 'true');
   change('land_parcel_size', '2'); next();
-  expect(screen.getByRole('button', { name: 'Compliances', exact: true })).toHaveAttribute('aria-current', 'step');
+  expect(stepButton('Compliances')).toHaveAttribute('aria-current', 'step');
   next();
-  expect(screen.getByRole('button', { name: 'Commercials', exact: true })).toHaveAttribute('aria-current', 'step');
+  expect(stepButton('Commercials')).toHaveAttribute('aria-current', 'step');
   next();
-  expect(screen.getByRole('button', { name: 'Media', exact: true })).toHaveAttribute('aria-current', 'step');
+  expect(stepButton('Media')).toHaveAttribute('aria-current', 'step');
   await save();
   expect(onSubmit).toHaveBeenCalledTimes(1);
 });

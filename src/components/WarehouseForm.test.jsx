@@ -11,6 +11,7 @@ vi.mock('../services/warehouseService', () => ({
 }));
 
 import WarehouseForm from './WarehouseForm';
+import { nextButton, stepButton } from '../test/formNavigation';
 import { completePptForm } from '../test/pptFormFixture';
 
 const DRAFT_KEY = 'warehouseForm:draft:v1';
@@ -46,13 +47,13 @@ describe('WarehouseForm — navigation', () => {
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByRole('heading', { name: 'Owner Details' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^previous$/i })).toBeNull();
-    expect(screen.getByRole('button', { name: /^next$/i })).toBeInTheDocument();
+    expect(nextButton()).toBeInTheDocument();
   });
 
   it('NAV-4: blocks Next when required fields are missing', async () => {
     const user = userEvent.setup();
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     // Still on Step 0
     expect(screen.getByRole('heading', { name: 'Owner Details' })).toBeInTheDocument();
     expect(screen.getByText('Listing type is required')).toBeInTheDocument();
@@ -62,7 +63,7 @@ describe('WarehouseForm — navigation', () => {
     const user = userEvent.setup();
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     await fillStep0(user);
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByRole('heading', { name: 'Location Details' })).toBeInTheDocument();
   });
 
@@ -70,7 +71,7 @@ describe('WarehouseForm — navigation', () => {
     const user = userEvent.setup();
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     await fillStep0(user, { contactNumber: 'abc123' });
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     // Still on Step 0, with a blocking error
     expect(screen.getByRole('heading', { name: 'Owner Details' })).toBeInTheDocument();
     expect(screen.getByText(/Enter a valid phone number/i)).toBeInTheDocument();
@@ -80,7 +81,7 @@ describe('WarehouseForm — navigation', () => {
     const user = userEvent.setup();
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     await fillStep0(user, { contactNumber: '+91 98765 43210' });
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByRole('heading', { name: 'Location Details' })).toBeInTheDocument();
   });
 
@@ -89,7 +90,7 @@ describe('WarehouseForm — navigation', () => {
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     await fillStep0(user);
     await user.type(document.querySelector('[data-field="alt_phone_number"]'), 'not-a-number');
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByRole('heading', { name: 'Owner Details' })).toBeInTheDocument();
   });
 
@@ -98,7 +99,7 @@ describe('WarehouseForm — navigation', () => {
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     await fillStep0(user);
     // alt_phone_number untouched
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByRole('heading', { name: 'Location Details' })).toBeInTheDocument();
   });
 });
@@ -110,7 +111,7 @@ describe('WarehouseForm — required-field validation', () => {
     await user.type(document.querySelector('[data-field="contactPerson"]'), 'a');
     await user.type(document.querySelector('[data-field="contactNumber"]'), '9');
     await user.type(document.querySelector('[data-field="uploadedBy"]'), 'V');
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByText('Listing type is required')).toBeInTheDocument();
   });
 
@@ -119,7 +120,7 @@ describe('WarehouseForm — required-field validation', () => {
     render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={vi.fn()} />);
     const ltSelect = document.querySelector('[data-field="listing_type"]');
     await user.selectOptions(ltSelect, 'Rent');
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByText('Contact person is required')).toBeInTheDocument();
     expect(screen.getByText('Contact number is required')).toBeInTheDocument();
     expect(screen.getByText('Uploaded by is required')).toBeInTheDocument();
@@ -232,8 +233,9 @@ describe('WarehouseForm — availability and readiness', () => {
     }));
   };
   const submitForm = async (user, onSubmit, buttonName = /Create Warehouse/i) => {
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Go to Scout Notes' }));
+    const notes = stepButton('Go to Scout Notes');
+    expect(notes).toBeEnabled();
+    await user.click(notes);
     const button = screen.getByRole('button', { name: buttonName });
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
@@ -249,7 +251,7 @@ describe('WarehouseForm — availability and readiness', () => {
       handoverType: 'FIXED', handoverDate: '2027-01-15T00:00:00.000Z',
       lockInDate: '2027-01-01T00:00:00.000Z', status: 'Under construction',
     }} />);
-    await user.click(screen.getByRole('button', { name: 'Go to Commercials' }));
+    await user.click(stepButton('Go to Commercials'));
     expect(field('availabilityLastReviewedOn')).toHaveValue('2026-10-01');
     expect(field('handoverDate')).toHaveValue('2027-01-15');
     expect(field('lockInDate')).toHaveValue('2027-01-01');
@@ -320,7 +322,7 @@ describe('WarehouseForm — availability and readiness', () => {
     render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} initialData={{
       ...validValues, handoverType: 'VARIABLE', handoverLeadValue: 2, handoverLeadUnit: null,
     }} />);
-    await user.click(screen.getByRole('button', { name: 'Go to Commercials' }));
+    await user.click(stepButton('Go to Commercials'));
     expect(field('handoverLeadUnit')).toHaveValue('');
     fireEvent.change(field('ratePerSqft'), { target: { value: '26' } });
     expect(await submitForm(user, onSubmit, /Update Warehouse/i)).toMatchObject({
@@ -334,7 +336,7 @@ describe('WarehouseForm — availability and readiness', () => {
     restoreDraft({ handoverType: 'Variable', handoverLeadValue: '2', handoverLeadUnit: '' });
     render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
     expect(field('handoverLeadUnit')).toHaveValue('');
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByText('Select a handover lead-time unit.')).toBeInTheDocument();
     expect(onSubmit).not.toHaveBeenCalled();
     await user.selectOptions(field('handoverLeadUnit'), 'Days');
@@ -345,19 +347,22 @@ describe('WarehouseForm — availability and readiness', () => {
     const user = userEvent.setup();
     restoreDraft({ handoverType: 'Variable', handoverLeadValue: value });
     render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
-    expect(screen.getByText('Lead time must be a whole number between 1 and 120')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Media', exact: true })).toBeDisabled();
-    fireEvent.change(field('handoverLeadValue'), { target: { value: '120' } });
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
-    expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled();
+    await user.click(nextButton());
+    expect(screen.getByRole('alert')).toHaveTextContent('Lead time must be a whole number between 1 and 120');
+    expect(stepButton('Commercials')).toHaveAttribute('aria-current', 'step');
+    expect(stepButton('Media')).toBeDisabled();
+    const valid = value === '121' ? '120' : '1';
+    fireEvent.change(field('handoverLeadValue'), { target: { value: valid } });
+    await user.click(nextButton());
+    expect(stepButton('Media')).toHaveAttribute('aria-current', 'step');
+    expect(stepButton('Go to Scout Notes')).toBeEnabled();
   });
 
   it('requires availability when a review date is supplied', async () => {
     const user = userEvent.setup();
     restoreDraft({ availability: '', availabilityLastReviewedOn: '2026-10-01' });
     render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByText('Select availability before recording a review date')).toBeInTheDocument();
   });
 
@@ -438,35 +443,37 @@ describe('WarehouseForm — availability and readiness', () => {
     const previousInput = field('availabilityLastReviewedOn');
     vi.spyOn(previousInput, 'validity', 'get').mockReturnValue({ badInput: true });
     fireEvent.keyUp(previousInput, { key: '0' });
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(nextButton());
     expect(screen.getByText('Enter a complete, valid date')).toBeInTheDocument();
     fireEvent.change(field('availability'), { target: { value: 'No' } });
     expect(field('availabilityLastReviewedOn')).not.toBe(previousInput);
     expect(field('availabilityLastReviewedOn')).toHaveValue(today());
     expect(screen.queryByText('Enter a complete, valid date')).toBeNull();
-    await user.click(screen.getByRole('button', { name: /^next$/i }));
-    expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled();
+    await user.click(nextButton());
+    expect(stepButton('Go to Scout Notes')).toBeEnabled();
   });
 
   it.each(['availabilityLastReviewedOn', 'handoverDate', 'lockInDate', 'handoverLeadValue'])(
     'blocks partial native input in %s even when the browser reports an empty value', async key => {
       const user = userEvent.setup();
-      restoreDraft({ handoverType: key === 'handoverLeadValue' ? 'Variable' : 'Fixed' });
+      restoreDraft({ handoverType: key === 'handoverLeadValue' ? 'Variable' : 'Fixed', [key]: '' });
       render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
       const input = field(key);
+      expect(input.value).toBe('');
       // jsdom doesn't model the date editor's segments or invalid numeric text.
       // Real browsers return value="" with badInput=true for these partial entries.
       const validity = vi.spyOn(input, 'validity', 'get').mockReturnValue({ badInput: true });
       if (key === 'handoverLeadValue') fireEvent.input(input);
       else fireEvent.keyUp(input, { key: '0' });
-      await user.click(screen.getByRole('button', { name: /^next$/i }));
+      await user.click(nextButton());
       expect(input).toHaveAttribute('aria-invalid', 'true');
-      expect(screen.getByRole('button', { name: 'Media', exact: true })).toBeDisabled();
+      expect(stepButton('Media')).toBeDisabled();
 
       validity.mockReturnValue({ badInput: false });
       fireEvent.input(input, { target: { value: key === 'handoverLeadValue' ? '2' : '2026-10-01' } });
-      await user.click(screen.getByRole('button', { name: /^next$/i }));
-      expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled();
+      await user.click(nextButton());
+      expect(stepButton('Media')).toHaveAttribute('aria-current', 'step');
+      expect(stepButton('Go to Scout Notes')).toBeEnabled();
     },
   );
 
@@ -475,12 +482,13 @@ describe('WarehouseForm — availability and readiness', () => {
       const user = userEvent.setup();
       restoreDraft({ [key]: '2025-02-30' });
       render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
-      await user.click(screen.getByRole('button', { name: /^next$/i }));
+      await user.click(nextButton());
       expect(screen.getByText('Enter a complete, valid date')).toBeInTheDocument();
       expect(field(key)).toHaveAttribute('aria-invalid', 'true');
       fireEvent.change(field(key), { target: { value: '2024-02-29' } });
-      await user.click(screen.getByRole('button', { name: /^next$/i }));
-      expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled();
+      await user.click(nextButton());
+      expect(stepButton('Media')).toHaveAttribute('aria-current', 'step');
+      expect(stepButton('Go to Scout Notes')).toBeEnabled();
     },
   );
 
@@ -491,11 +499,11 @@ describe('WarehouseForm — availability and readiness', () => {
       restoreDraft({ availabilityLastReviewedOn: '2026-10-26' });
       await act(async () => { render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />); });
       expect(field('availabilityLastReviewedOn')).toHaveAttribute('max', '2026-10-25');
-      fireEvent.click(screen.getByRole('button', { name: /^next$/i }));
+      fireEvent.click(nextButton());
       expect(screen.getByText('Review date cannot be in the future')).toBeInTheDocument();
       fireEvent.change(field('availabilityLastReviewedOn'), { target: { value: '2026-10-25' } });
-      fireEvent.click(screen.getByRole('button', { name: /^next$/i }));
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled());
+      fireEvent.click(nextButton());
+      await waitFor(() => expect(stepButton('Go to Scout Notes')).toBeEnabled());
     } finally {
       vi.useRealTimers();
     }
@@ -521,7 +529,7 @@ describe('WarehouseForm — availability and readiness', () => {
     await user.click(button);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByText(/whole number between 1 and 120/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^next$/i })).toBeInTheDocument();
+    expect(nextButton()).toBeInTheDocument();
   });
 });
 
@@ -535,8 +543,9 @@ describe('WarehouseForm — submit guard', () => {
       contactNumber: '9999999999', uploadedBy: 'TEST', compliances: 'CLU', ratePerSqft: '25',
       totalSpaceSqft: [10000, 5000], offeredSpaceSqft: '99999',
     }} />);
+    await user.click(stepButton('Go to Technical Specs'));
     fireEvent.change(document.querySelector('[data-field="totalSpaceSqft"]'), { target: { value: '15000' } });
-    for (let step = 0; step < 6; step++) await user.click(screen.getByRole('button', { name: /^next$/i }));
+    await user.click(stepButton('Go to Scout Notes'));
     const submit = screen.getByRole('button', { name: /Update Warehouse/i });
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
@@ -548,15 +557,22 @@ describe('WarehouseForm — submit guard', () => {
   it('PAY-11: pressing Enter on Step 0 does NOT call onSubmit', async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
-    render(<WarehouseForm visible={true} onSubmit={onSubmit} onCancel={vi.fn()} />);
-    await fillStep0(user);
-    // Press Enter inside contactPerson
+    // A fully valid draft ensures later validation cannot hide an accidental submit.
+    const row = completePptForm();
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      version: 3, currentStep: 0, values: { ...row, ...row.warehouseData, handoverType: 'Fixed' },
+    }));
+    render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
+    expect(stepButton('Go to Scout Notes')).toBeEnabled();
     const cp = document.querySelector('[data-field="contactPerson"]');
     cp.focus();
-    await act(async () => {
-      await user.keyboard('{Enter}');
-    });
+    await user.keyboard('{Enter}');
     expect(onSubmit).not.toHaveBeenCalled();
+    // Browsers can dispatch submit implicitly. jsdom may omit that event
+    // for forms with several inputs, so exercise it directly as well.
+    await act(async () => { fireEvent.submit(cp.form); });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(stepButton('Owner Details')).toHaveAttribute('aria-current', 'step');
   });
 
   it('PAY-12: when not visible, returns null', () => {

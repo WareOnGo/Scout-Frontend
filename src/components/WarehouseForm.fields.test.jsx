@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 vi.mock('../services/warehouseService', () => ({ warehouseService: { getPresignedUrl: vi.fn() } }));
 import WarehouseForm from './WarehouseForm';
-import { MEASUREMENTS } from '../utils/formFields';
+import { nextButton, stepButton } from '../test/formNavigation';
 import { completePptForm } from '../test/pptFormFixture';
 const pptAnswers = { ...completePptForm(), ...completePptForm().warehouseData, handoverType: 'Fixed' };
 
@@ -12,22 +12,54 @@ const required = { listing_type: 'Rent', warehouseType: 'PEB', address: 'Test lo
   contactPerson: 'Test owner', contactNumber: '9999999999', uploadedBy: 'SCOUT', totalSpaceSqft: [10000], ratePerSqft: '25',
   compliances: 'CLU confirmed', landType: 'Warehouse CLU', googleLocation: 'https://www.google.com/maps?q=12.9,77.6' };
 const field = name => document.querySelector(`[data-field="${name}"]`);
-const change = (element, value) => fireEvent.change(element, { target: { value } });
+// A full label scan visits every option in both country lists on every edit.
+const labelled = name => {
+  const control = document.querySelector(`[aria-label="${name}"]`);
+  expect(control).toHaveAccessibleName(name);
+  return control;
+};
+const change = (element, value) => {
+  expect(element).toBeEnabled();
+  fireEvent.change(element, { target: { value } });
+};
 function draft(extra = {}, step = 2) {
   localStorage.setItem(key, JSON.stringify({ version: 3, values: { ...pptAnswers, ...required, ...extra }, currentStep: step }));
 }
-async function submit(onSubmit) {
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Go to Scout Notes' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Go to Scout Notes' }));
-  const button = screen.getByRole('button', { name: /(?:Create|Update) Warehouse/ });
-  await waitFor(() => expect(button).toBeEnabled());
-  fireEvent.click(button);
-  await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-  return onSubmit.mock.calls[0][0];
+function openDraft(values, step = 'Technical Specs') {
+  const steps = { 'Owner Details': 0, 'Location Details': 1, 'Technical Specs': 2 };
+  draft(values, steps[step]);
+  const onSubmit = vi.fn().mockResolvedValue({});
+  render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
+  expect(stepButton(step)).toHaveAttribute('aria-current', 'step');
+  return onSubmit;
 }
 
+// Drive the autosave debounce and the guard on entering the final step.
+const controlTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+const advance = ms => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+async function submit(onSubmit) {
+  const notes = stepButton('Go to Scout Notes');
+  expect(notes).toBeEnabled();
+  if (!vi.isFakeTimers()) controlTimers();
+  await act(async () => { fireEvent.click(notes); });
+  const button = screen.getByRole('button', { name: /(?:Create|Update) Warehouse/ });
+  expect(button).toBeDisabled();
+  await advance(499);
+  expect(button).toBeDisabled();
+  await advance(1);
+  expect(button).toBeEnabled();
+  await act(async () => { fireEvent.click(button); });
+  expect(onSubmit).toHaveBeenCalledOnce();
+  return onSubmit.mock.calls[0][0];
+}
+afterEach(() => { vi.useRealTimers(); });
+
+// These cases mount the whole form twice. Allow for jsdom rendering under
+// coverage without extending the application's autosave or submit timers.
+const remount = { timeout: 15_000 };
+
 describe('Scout structured form', () => {
-  it('cleans pasted phone formatting and submits both numbers after restoring the draft', async () => {
+  it('cleans pasted phone formatting and submits both numbers after restoring the draft', remount, async () => {
     const user = userEvent.setup();
     draft({ contactNumber: '', alt_phone_number: '' }, 0);
     const onSubmit = vi.fn().mockResolvedValue({});
@@ -37,7 +69,7 @@ describe('Scout structured form', () => {
     expect(field('contactNumber')).toHaveValue('9980088303');
     await user.click(field('alt_phone_number'));
     await user.paste('\u2066+44\u00a020\u202f7946\u202f0123\u2069');
-    expect(screen.getByLabelText('Alternate Phone Number country code')).toHaveValue('GB');
+    expect(labelled('Alternate Phone Number country code')).toHaveValue('GB');
     expect(field('alt_phone_number')).toHaveValue('2079460123');
     await waitFor(() => expect(JSON.parse(localStorage.getItem(key)).values.alt_phone_number.national).toBe('2079460123'));
     view.unmount();
@@ -55,71 +87,134 @@ describe('Scout structured form', () => {
     expect(field('clearHeightFt')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByRole('alert')).toHaveTextContent('Use digits and at most one decimal point');
     change(field('clearHeightFt'), '50.5');
-    change(screen.getByLabelText('Male washrooms'), 'x');
+    change(labelled('Male washrooms'), 'x');
     expect(field('clearHeightFt')).toHaveAttribute('aria-invalid', 'false');
-    expect(screen.getByLabelText('Male washrooms')).toHaveAttribute('aria-invalid', 'false');
+    expect(labelled('Male washrooms')).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('sends every measurement, international contacts, dropdowns, dimensions and washrooms through the existing fields', async () => {
-    draft({ powerKva: '100 kVA', ventilationType: '', setbackArea: '5m on all sides', nearest_transport: 'Legacy bus station' });
-    const onSubmit = vi.fn().mockResolvedValue({});
-    render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
-    for (const [name, config] of Object.entries(MEASUREMENTS)) {
-      change(field(name), ['plinthHeightFt', 'carpet_area'].includes(name) ? '0' : '50.5');
-      for (let index = 1; index < (config.parts?.length || 1); index++) change(field(`${name}-${index}`), '20');
-      if (config.units.length > 1) change(screen.getByLabelText(`${config.label} unit`), config.units.at(-1));
-    }
-    change(screen.getByLabelText('Contact Number country code'), 'GB');
+  // Explicit examples from the form contract. Changing the app's field list or
+  // reordering its units must not silently change the inputs or expected payload.
+  it('submits the selected country codes and preserves the scout employee ID', async () => {
+    const onSubmit = openDraft({}, 'Owner Details');
+    change(labelled('Contact Number country code'), 'GB');
     change(field('contactNumber'), '02079460123');
-    change(screen.getByLabelText('Alternate Phone Number country code'), 'US');
+    change(labelled('Alternate Phone Number country code'), 'US');
     change(field('alt_phone_number'), '2025550123');
-    change(screen.getByLabelText('Male washrooms'), '0');
-    change(screen.getByLabelText('Female washrooms'), '3');
+    expect(await submit(onSubmit)).toMatchObject({
+      contactNumber: '+442079460123', alt_phone_number: '+12025550123', uploadedBy: 'SCOUT',
+    });
+  });
+
+  it('keeps historic transport text while editing highway distance and approach width', async () => {
+    const onSubmit = openDraft({ nearest_transport: 'Legacy bus station' }, 'Location Details');
+    expect(screen.queryByText('Nearest Bus Transport')).toBeNull();
+    change(field('distance_from_highway'), '350');
+    change(labelled('Distance from Highway unit'), 'metres');
+    change(field('approachRoadWidth'), '12.5');
+    change(labelled('Approach Road Width unit'), 'metres');
+    expect(await submit(onSubmit)).toMatchObject({
+      distance_from_highway: '350 metres', nearest_transport: 'Legacy bus station',
+      warehouseData: { approachRoadWidth: '12.5 metres' },
+    });
+  });
+
+  it.each([
+    {
+      group: 'parcel, built-up and zero carpet areas',
+      inputs: [['Land Parcel Size', '8000', 'sq ft'], ['Built-up Area', '6200'], ['Carpet Area', '0']],
+      expected: { land_parcel_size: '8000 sq ft', builtup_area: '6200 sq ft', carpet_area: '0 sq ft' },
+    },
+    {
+      group: 'clear, centre and zero plinth heights',
+      inputs: [['Clear Height', '9.5', 'metres'], ['Centre Height', '11', 'metres'], ['Plinth Height', '0', 'metres']],
+      expected: { clearHeightFt: '9.5 metres', centreHeight: '11 metres', plinthHeightFt: '0 metres' },
+    },
+    {
+      group: 'gate width and dock apron length',
+      inputs: [['Compound Gate Width', '13', 'metres'], ['Dock Apron Length', '20', 'metres']],
+      expected: { gateSizeFt: '13 metres', dockApronLengthFt: '20 metres' },
+    },
+    {
+      group: 'floor load, lighting and power',
+      inputs: [['Floor Strength', '6.5'], ['Lighting', '250'], ['Power', '50.5', 'HP']],
+      expected: { floorStrengthPerSqm: '6.5 tonnes/sq m', lightingDetails: '250 lux', warehouseData: { powerKva: '50.5 HP' } },
+    },
+  ])('saves $group with the entered magnitudes and units', async ({ inputs, expected }) => {
+    const onSubmit = openDraft({ powerKva: '100 kVA' });
+    for (const [label, magnitude, unit] of inputs) {
+      change(labelled(`${label} value`), magnitude);
+      if (unit) change(labelled(`${label} unit`), unit);
+    }
+    const payload = await submit(onSubmit);
+    expect(payload).toMatchObject(expected);
+    expect(JSON.stringify(payload)).not.toContain('"kind"');
+  });
+
+  it('saves warehouse length, width and height in order with a single unit', async () => {
+    const onSubmit = openDraft();
+    change(labelled('Dimensions length'), '50.5');
+    change(labelled('Dimensions width'), '20');
+    change(labelled('Dimensions height'), '10');
+    change(labelled('Dimensions unit'), 'metres');
+    expect((await submit(onSubmit)).warehouseData.dimensions).toBe('50.5 x 20 x 10 metres');
+  });
+
+  it('saves the two dock dimensions and selected dock options without changing setback', async () => {
+    const onSubmit = openDraft({ setbackArea: '5m on all sides' });
+    change(labelled('Dock Dimension width'), '3.5');
+    change(labelled('Dock Dimension height'), '4');
+    change(labelled('Dock Dimension unit'), 'metres');
     change(field('canopyType'), 'Running');
     change(field('dockPlatformType'), 'Inward');
+    expect(await submit(onSubmit)).toMatchObject({
+      dockDimension: '3.5 x 4 metres', canopyType: 'Running', dockPlatformType: 'Inward', setbackArea: '5m on all sides',
+    });
+  });
+
+  it('saves both ventilation choices, the replacement floor and an explicit zero washroom count', async () => {
+    const onSubmit = openDraft({ ventilationType: '', flooringType: 'Tiles', washroom_count: '' });
+    change(labelled('Male washrooms'), '0');
+    change(labelled('Female washrooms'), '3');
     change(field('flooringType'), 'VDF');
-    fireEvent.click(screen.getByLabelText('Ventilation Type options'));
+    fireEvent.click(labelled('Ventilation Type options'));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Ridge' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Turbo' }));
-    const payload = await submit(onSubmit);
-    expect(payload).toMatchObject({ contactNumber: '+442079460123', alt_phone_number: '+12025550123',
-      clearHeightFt: '50.5 metres', builtup_area: '50.5 sq ft', land_parcel_size: '50.5 sq ft',
-      plinthHeightFt: '0 metres', carpet_area: '0 sq ft',
-      dockDimension: '50.5 x 20 metres', lightingDetails: '50.5 lux', floorStrengthPerSqm: '50.5 tonnes/sq m',
-      washroom_count: 'Male: 0; Female: 3', ventilationType: 'Ridge, Turbo', canopyType: 'Running',
-      dockPlatformType: 'Inward', flooringType: 'VDF', setbackArea: '5m on all sides', nearest_transport: 'Legacy bus station',
-      warehouseData: { powerKva: '50.5 HP', dimensions: '50.5 x 20 x 20 metres', approachRoadWidth: '50.5 metres' } });
-    expect(JSON.stringify(payload)).not.toContain('"kind"');
+    expect(await submit(onSubmit)).toMatchObject({
+      washroom_count: 'Male: 0; Female: 3', ventilationType: 'Ridge, Turbo', flooringType: 'VDF',
+    });
     expect(localStorage.getItem(key)).toBeNull();
-    expect(screen.queryByText('Nearest Bus Transport')).toBeNull();
-  }, 60000);
+  });
 
-  it('restores a checked power draft and submits the existing Power string field', async () => {
+  it('restores a checked power draft and submits the existing Power string field', remount, async () => {
+    controlTimers();
     draft({ powerKva: '125 HP' });
     const onSubmit = vi.fn().mockResolvedValue({});
     const view = render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
-    fireEvent.click(document.querySelector('.power-requirement input'));
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)).values.powerKva.asPerRequirement).toBe(true));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'As per requirement' }));
+    await advance(400);
     view.unmount();
     render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
-    expect(document.querySelector('.power-requirement input')).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'As per requirement' })).toBeChecked();
     expect(field('powerKva')).toBeDisabled();
     expect(field('powerKva')).toHaveValue('125');
+    expect(labelled('Power unit')).toBeDisabled();
+    expect(labelled('Power unit')).toHaveValue('HP');
     const payload = await submit(onSubmit);
     expect(payload.warehouseData.powerKva).toBe('As per requirement');
     expect(JSON.stringify(payload)).not.toContain('asPerRequirement');
-  }, 15000);
+  });
 
-  it('restores an unconfirmed floor-load draft and submits it through the existing field', async () => {
+  it('restores an unconfirmed floor-load draft and submits it through the existing field', remount, async () => {
+    controlTimers();
     draft({ floorStrengthPerSqm: '5 tonnes/sq m' });
     const onSubmit = vi.fn().mockResolvedValue({});
     const view = render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
-    fireEvent.click(screen.getByLabelText('To be confirmed'));
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)).values.floorStrengthPerSqm.toBeConfirmed).toBe(true));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'To be confirmed' }));
+    await advance(400);
     view.unmount();
     render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
-    expect(screen.getByLabelText('To be confirmed')).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'To be confirmed' })).toBeChecked();
     expect(field('floorStrengthPerSqm')).toBeDisabled();
     expect(field('floorStrengthPerSqm')).toHaveValue('5');
     const payload = await submit(onSubmit);
@@ -129,15 +224,15 @@ describe('Scout structured form', () => {
 
   it('blocks new submissions missing land/location and invalid partial dimensions', async () => {
     draft({ landType: '', googleLocation: '' }, 1);
-    render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+    await act(async () => { render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />); });
+    fireEvent.click(nextButton());
     expect(screen.getByText('Land Type is required')).toBeInTheDocument();
     expect(screen.getByText('Google Location URL is required')).toBeInTheDocument();
     change(field('landType'), 'Agricultural CLU');
     change(field('googleLocation'), required.googleLocation);
-    fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+    fireEvent.click(nextButton());
     change(field('dimensions'), '100');
-    fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+    fireEvent.click(nextButton());
     expect(screen.getByText('Complete every dimension or clear them all.')).toBeInTheDocument();
   });
 
@@ -153,20 +248,23 @@ describe('Scout structured form', () => {
       googleLocation: null, warehouseData: { landType: null, approachRoadWidth: '40-50 ft' } });
   });
 
-  it('migrates a saved draft, retains uploads and restores edited split values after reload', async () => {
+  it('migrates a saved draft, retains uploads and restores edited split values after reload', remount, async () => {
+    controlTimers();
     draft({ media: { images: ['https://example.test/photo.jpg'], videos: [], docs: [] }, clearHeightFt: '30 ft' });
-    const old = JSON.parse(localStorage.getItem(key)); old.version = 1; localStorage.setItem(key, JSON.stringify(old));
+    const oldDraft = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...oldDraft, version: 1 }));
     const view = render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
     change(field('clearHeightFt'), '12.5');
-    change(screen.getByLabelText('Clear Height unit'), 'metres');
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(key)).version).toBe(3));
+    change(labelled('Clear Height unit'), 'metres');
+    await advance(400);
     const saved = JSON.parse(localStorage.getItem(key));
+    expect(saved.version).toBe(3);
     expect(saved.values.clearHeightFt).toMatchObject({ parts: ['12.5'], unit: 'metres', edited: true });
     expect(saved.values.media.images).toEqual(['https://example.test/photo.jpg']);
     view.unmount();
-    render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
+    await act(async () => { render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />); });
     expect(field('clearHeightFt').value).toBe('12.5');
-    expect(screen.getByLabelText('Clear Height unit').value).toBe('metres');
+    expect(labelled('Clear Height unit').value).toBe('metres');
   });
 
   it('submits a short Maps link without checking its pin or showing a retry control', async () => {
@@ -174,7 +272,7 @@ describe('Scout structured form', () => {
     draft({ googleLocation }, 1);
     const onSubmit = vi.fn().mockResolvedValue({});
     render(<WarehouseForm visible onSubmit={onSubmit} onCancel={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+    fireEvent.click(nextButton());
     const payload = await submit(onSubmit);
     expect(payload.googleLocation).toBe(googleLocation);
     expect(screen.queryByRole('button', { name: 'Retry location check' })).toBeNull();
@@ -183,11 +281,12 @@ describe('Scout structured form', () => {
 
   it('pastes international numbers into the matching country without changing Employee ID', async () => {
     const user = userEvent.setup();
+    draft({ contactNumber: '', uploadedBy: 'SCOUT42' }, 0);
     render(<WarehouseForm visible onSubmit={vi.fn()} onCancel={vi.fn()} />);
-    await user.click(screen.getByLabelText('Contact Number', { exact: true }));
+    await user.click(labelled('Contact Number'));
     await user.paste('+44 20 7946 0123');
-    expect(screen.getByLabelText('Contact Number country code').value).toBe('GB');
+    expect(labelled('Contact Number country code').value).toBe('GB');
     expect(field('contactNumber').value).toBe('2079460123');
-    expect(field('uploadedBy')).toBeInTheDocument();
+    expect(field('uploadedBy')).toHaveValue('SCOUT42');
   });
 });
