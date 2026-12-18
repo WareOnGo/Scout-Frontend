@@ -28,8 +28,8 @@ function SuccessPage({ warehouseId, submissionId, onStartOver }) {
         </h2>
         <p className="success-page__subtitle">
           {published
-            ? 'The warehouse has been created successfully.'
-            : 'A reviewer will approve this before it goes live.'}
+            ? 'The warehouse was published when you submitted this form.'
+            : 'Your form was sent for review. Save the reference ID to follow up.'}
         </p>
 
         <div className="success-page__id-block">

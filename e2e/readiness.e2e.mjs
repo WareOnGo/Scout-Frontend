@@ -482,6 +482,113 @@ test.describe('adversarial availability', () => {
     });
   }
 
+  for (const auto of [false, true]) {
+    test(`lost create receipt survives Scout reload and retry (auto=${auto})`, async ({ page }) => {
+      await server.settings.setAutoApprove(auto);
+      await restore(page, { availability: 'No', handoverType: 'Variable', handoverLeadValue: '3', handoverLeadUnit: 'Weeks' });
+      const button = await finishSteps(page);
+      const before = [await server.prisma.stagedWarehouse.count(), await server.prisma.warehouse.count()];
+      const url = server.url + '/api/warehouses/scout';
+      let original;
+      const keys = [];
+      page.on('request', req => { if (req.url() === url) keys.push(req.headers()['idempotency-key']); });
+      await page.route(url, async route => {
+        const saved = await route.fetch();
+        expect(saved.status()).toBe(201);
+        original = await saved.json();
+        await route.abort('internetdisconnected');
+      }, { times: 1 });
+      const failure = page.waitForEvent('requestfailed', req => req.url() === url);
+      await button.click();
+      await failure;
+      await expect(button).toBeEnabled();
+      await page.reload();
+      expect(await submit(page)).toEqual(original);
+      expect(original.autoApproved).toBe(auto);
+      expect(keys[0]).toBeTruthy();
+      expect(keys).toEqual([keys[0], keys[0]]);
+      expect(await server.prisma.stagedWarehouse.count()).toBe(before[0] + 1);
+      expect(await server.prisma.warehouse.count()).toBe(before[1] + Number(auto));
+      await page.reload();
+      await expect(field(page, 'contactPerson')).toHaveValue('');
+    });
+  }
+
+  test('the API rejects changed retry details and accepts the same details on a new form', async ({ request }) => {
+    const url = server.url + '/api/warehouses/scout';
+    const submitForm = (key, data) => request.post(url, { headers: { 'Idempotency-Key': key }, data });
+    const before = await server.prisma.stagedWarehouse.count();
+    const data = apiValues();
+    const key = crypto.randomUUID();
+    expect((await submitForm('bad', data)).status()).toBe(400);
+    const first = await submitForm(key, data);
+    expect(first.status()).toBe(201);
+    const receipt = await first.json();
+    const detail = await request.get(server.url + '/api/staging/' + receipt.submissionId);
+    expect(detail.status()).toBe(200);
+    const reviewed = await detail.json();
+    expect(reviewed.rawPayload.city).toBe(data.city);
+    expect(reviewed.reviewMeta?.submission).toBeUndefined();
+    const duplicate = await submitForm(key, data);
+    expect(duplicate.status()).toBe(201);
+    expect(await duplicate.json()).toEqual(receipt);
+    const changed = await submitForm(key, { ...data, address: 'Another street' });
+    expect(changed.status()).toBe(409);
+    expect(await changed.json()).toMatchObject({ error: expect.stringContaining('different details') });
+    const second = await submitForm(crypto.randomUUID(), data);
+    expect(second.status()).toBe(201);
+    expect((await second.json()).submissionId).not.toBe(receipt.submissionId);
+    expect(await server.prisma.stagedWarehouse.count()).toBe(before + 2);
+    await expect.poll(() => server.prisma.auditLog.count({
+      where: { action: 'CREATE', entity: 'staged_warehouse', entityId: receipt.submissionId },
+    })).toBe(1);
+  });
+
+  test('a late success cannot clear a newer Scout draft saved in another tab', async ({ page }) => {
+    await restore(page, { availability: 'No', handoverType: 'Variable', handoverLeadValue: '3', handoverLeadUnit: 'Weeks' });
+    const button = await finishSteps(page);
+    const accepted = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/api/warehouses/scout', async route => {
+      const response = await route.fetch();
+      accepted.resolve(response.status());
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    const newer = { version: 3, currentStep: 0, submissionKey: crypto.randomUUID(), values: { contactPerson: 'Newer draft' } };
+    try {
+      await button.click();
+      expect(await accepted.promise).toBe(201);
+      await page.evaluate(([key, draft]) => localStorage.setItem(key, JSON.stringify(draft)), [draftKey, newer]);
+    } finally { release.resolve(); }
+    await expect(page.getByRole('heading', { name: 'Submitted for review', exact: true })).toBeVisible();
+    await page.reload();
+    await expect(field(page, 'contactPerson')).toHaveValue('Newer draft');
+    expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key))?.submissionKey, draftKey)).toBe(newer.submissionKey);
+  });
+
+  test('declining reset keeps the same draft through autosave and reload, accepting clears it', async ({ page }) => {
+    const media = { images: ['https://fixture.test/property.jpg'], docs: [], videos: [] };
+    await restore(page, { contactPerson: 'Saved Scout', media, handoverType: 'Variable', handoverLeadValue: '3' }, 0);
+    const owner = field(page, 'contactPerson');
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+    await owner.fill('Edited Scout');
+    page.once('dialog', dialog => dialog.dismiss());
+    await cancel.click();
+    await expect(owner).toHaveValue('Edited Scout');
+    await expect.poll(() => draftValue(page, 'contactPerson')).toBe('Edited Scout');
+    await page.reload();
+    await expect(owner).toHaveValue('Edited Scout');
+    expect(await draftValue(page, 'media')).toEqual(media);
+    expect(await draftValue(page, 'handoverLeadValue')).toBe('3');
+    page.once('dialog', dialog => dialog.accept());
+    await cancel.click();
+    await expect(owner).toHaveValue('');
+    await page.reload();
+    await expect(owner).toHaveValue('');
+    expect(await draftValue(page, 'media')).not.toEqual(media);
+  });
+
   test('double-clicking and pressing Enter during a delayed submission create only one record', async ({ page, request }) => {
     await restore(page, { availability: 'No', handoverType: 'Variable', handoverLeadValue: '3', handoverLeadUnit: 'Weeks' });
     const button = await finishSteps(page);

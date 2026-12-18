@@ -514,22 +514,31 @@ const loadDraft = () => {
   }
 };
 
-const saveDraft = (values, currentStep) => {
+// A delayed autosave or response in one tab must leave a different form
+// saved in another tab intact. Legacy drafts have no key until first saved.
+const canUpdateDraft = (expectedKey) => {
+  const storedKey = loadDraft()?.submissionKey;
+  return !storedKey || storedKey === expectedKey;
+};
+
+const saveDraft = (values, currentStep, submissionKey) => {
+  if (!canUpdateDraft(submissionKey)) return;
   try {
     localStorage.setItem(
       DRAFT_STORAGE_KEY,
-      JSON.stringify({ version: 3, values, currentStep, savedAt: Date.now() })
+      JSON.stringify({ version: 3, values, currentStep, submissionKey, savedAt: Date.now() })
     );
   } catch {
     // Quota exceeded or storage unavailable — drop the draft silently.
   }
 };
 
-const clearDraft = () => {
+const clearDraft = (expectedKey) => {
+  if (!canUpdateDraft(expectedKey)) return;
   try { localStorage.removeItem(DRAFT_STORAGE_KEY); } catch { /* ignore */ }
 };
 
-const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loading = false }) => {
+const WarehouseForm = ({ visible, confirmReset, onCancel, onSubmit, initialData = null, loading = false }) => {
   const { isMobile } = useViewport();
   const readinessId = useId();
   const [availabilitySnapshot, setAvailabilitySnapshot] = useState(null);
@@ -543,6 +552,10 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
   const [currentStep, setCurrentStep] = useState(0);
   const [draftRestored, setDraftRestored] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
+  const submissionKey = useRef(null);
+  const validationScroll = useRef(null);
+  // A replacement form can have fields with the same names.
+  useEffect(() => () => clearTimeout(validationScroll.current), [visible]);
   const [submitReady, setSubmitReady] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
 
@@ -582,6 +595,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
     if (visible) {
       // Only restore a draft when this is a brand-new form (no initialData edit context).
       const draft = !initialData ? loadDraft() : null;
+      submissionKey.current = draft?.submissionKey || crypto.randomUUID();
       reviewDateTouched.current = false;
       if (draft) {
         // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -605,10 +619,10 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
 
   // Persist draft on change (debounced). Skip while editing an existing record.
   useEffect(() => {
-    if (!visible || initialData) return;
-    const t = setTimeout(() => saveDraft(values, currentStep), 400);
+    if (!visible || initialData || submitting) return;
+    const t = setTimeout(() => saveDraft(values, currentStep, submissionKey.current), 400);
     return () => clearTimeout(t);
-  }, [visible, initialData, values, currentStep]);
+  }, [visible, initialData, values, currentStep, submitting]);
 
   // Patch in background-fetched contact number without resetting the form
   useEffect(() => {
@@ -759,6 +773,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
   };
 
   const validateStep = (stepIndex) => {
+    clearTimeout(validationScroll.current);
     const e = getStepErrors(stepIndex);
     const fields = formSteps[stepIndex].fields;
 
@@ -770,7 +785,7 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
 
     if (Object.keys(e).length > 0) {
       const missingKeys = Object.keys(e);
-      setTimeout(() => scrollFieldIntoView(missingKeys), 50);
+      validationScroll.current = setTimeout(() => scrollFieldIntoView(missingKeys), 50);
       return false;
     }
     return true;
@@ -939,8 +954,14 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
         },
       };
 
+      if (!initialData) {
+        payload.submissionKey = submissionKey.current;
+        // A reload while the request is in flight must restore this exact form.
+        saveDraft(values, currentStep, submissionKey.current);
+      }
       await onSubmit(payload);
-      clearDraft();
+      submissionKey.current = crypto.randomUUID();
+      if (!initialData) clearDraft(payload.submissionKey);
       setDraftRestored(false);
       setValues(toFormValues(null));
       setAvailabilitySnapshot(null);
@@ -955,20 +976,11 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
     }
   };
 
-  const handleCancel = useCallback(() => {
-    clearDraft();
-    setDraftRestored(false);
-    setValues(toFormValues(null));
-    setAvailabilitySnapshot(null);
-    reviewDateTouched.current = false;
-    setErrors({});
-    setIncompleteInputs({});
-    clearErrors();
-    onCancel();
-  }, [onCancel]);
-
   const handleDiscardDraft = useCallback(() => {
-    clearDraft();
+    if (submitting || loading) return;
+    clearTimeout(validationScroll.current);
+    if (!initialData) clearDraft(submissionKey.current);
+    submissionKey.current = crypto.randomUUID();
     setDraftRestored(false);
     setValues(toFormValues(null));
     setAvailabilitySnapshot(null);
@@ -976,7 +988,14 @@ const WarehouseForm = ({ visible, onCancel, onSubmit, initialData = null, loadin
     setCurrentStep(0);
     setErrors({});
     setIncompleteInputs({});
-  }, []);
+  }, [submitting, loading, initialData]);
+
+  const handleCancel = () => {
+    if (submitting || loading || (confirmReset && !confirmReset())) return;
+    handleDiscardDraft();
+    clearErrors();
+    onCancel();
+  };
 
   // ── totalSpaceSqft list helpers ─────────────────────────────────────────────
 

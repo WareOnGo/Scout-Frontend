@@ -46,12 +46,8 @@ function App() {
           <WarehouseForm
             key={formKey}
             visible={true}
-            onCancel={() => {
-              if (window.confirm('Reset the form?')) {
-                setFormKey(Date.now());
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }
-            }}
+            confirmReset={() => window.confirm('Reset the form?')}
+            onCancel={handleStartOver}
             onSubmit={handleSubmit}
             loading={loading}
           />

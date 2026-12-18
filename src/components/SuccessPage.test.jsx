@@ -10,6 +10,7 @@ describe('SuccessPage', () => {
     render(<SuccessPage warehouseId={1234} submissionId={REFERENCE} onStartOver={() => {}} />);
     expect(screen.getByText('Warehouse submitted')).toBeInTheDocument();
     expect(screen.getByText('Warehouse ID')).toBeInTheDocument();
+    expect(screen.getByText(/was published when you submitted/)).toBeInTheDocument();
     expect(screen.getByText('1234')).toBeInTheDocument();
     // The staging uuid is internal — the scout has a real warehouse to quote instead.
     expect(screen.queryByText(REFERENCE)).not.toBeInTheDocument();
@@ -19,6 +20,7 @@ describe('SuccessPage', () => {
     render(<SuccessPage submissionId={REFERENCE} onStartOver={() => {}} />);
     expect(screen.getByText('Submitted for review')).toBeInTheDocument();
     expect(screen.getByText('Reference ID')).toBeInTheDocument();
+    expect(screen.getByText(/was sent for review/)).toBeInTheDocument();
     expect(screen.getByText(REFERENCE)).toBeInTheDocument();
     expect(screen.queryByText('Warehouse ID')).not.toBeInTheDocument();
   });

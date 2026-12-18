@@ -10,6 +10,7 @@ vi.mock('../services/warehouseService', () => ({
   },
 }));
 
+import App from '../App';
 import WarehouseForm from './WarehouseForm';
 import { nextButton, stepButton } from '../test/formNavigation';
 import { completePptForm } from '../test/pptFormFixture';
@@ -171,6 +172,37 @@ describe('WarehouseForm — draft persistence', () => {
     expect(document.querySelector('[data-field="contactPerson"]').value).toBe('FROM-DATA');
   });
 
+  it('an invalid step cannot move focus in a replacement form after unmount', async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<App />);
+      fireEvent.click(nextButton());
+      expect(screen.getByText('Listing type is required')).toBeInTheDocument();
+      view.unmount();
+      const replacement = render(<><input data-field="listing_type" /><input aria-label="New owner" /></>);
+      const owner = replacement.getByLabelText('New owner');
+      owner.focus();
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      expect(owner).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a queued autosave from an older tab leaves a replacement draft intact', async () => {
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+      fireEvent.change(document.querySelector('[data-field="contactPerson"]'), { target: { value: 'Earlier owner' } });
+      const newer = { version: 3, values: { contactPerson: 'New owner' }, submissionKey: crypto.randomUUID() };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(newer));
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(JSON.parse(localStorage.getItem(DRAFT_KEY))).toEqual(newer);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('DRAFT-7: corrupt JSON in storage falls back to defaults without crashing', () => {
     localStorage.setItem(DRAFT_KEY, '{not json');
     expect(() =>
@@ -179,14 +211,26 @@ describe('WarehouseForm — draft persistence', () => {
     expect(screen.queryByText(/Restored unsaved draft/i)).toBeNull();
   });
 
-  it('DRAFT-12: handleCancel clears the draft and calls onCancel', async () => {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ values: { contactPerson: 'X' }, currentStep: 0 }));
-    const onCancel = vi.fn();
-    const user = userEvent.setup();
-    render(<WarehouseForm visible={true} onSubmit={vi.fn()} onCancel={onCancel} />);
-    await user.click(screen.getByRole('button', { name: /^cancel$/i }));
-    expect(onCancel).toHaveBeenCalled();
-    expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+  it.each([true, false])('DRAFT-12: reset only after confirmation (accepted=%s)', async accepted => {
+    const values = { contactPerson: 'Saved Scout', media: { images: ['https://fixture.test/site.jpg'], docs: [], videos: [] },
+      handoverType: 'Variable', handoverLeadValue: '9', handoverLeadUnit: 'Months' };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ values, currentStep: 0 }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(accepted);
+    const view = render(<App />);
+    try {
+      const owner = () => document.querySelector('[data-field="contactPerson"]').value;
+      expect(owner()).toBe('Saved Scout');
+      fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(owner()).toBe(accepted ? '' : 'Saved Scout');
+      if (accepted) expect(localStorage.getItem(DRAFT_KEY)).toBeNull();
+      else expect(JSON.parse(localStorage.getItem(DRAFT_KEY)).values).toMatchObject(values);
+      view.unmount();
+      render(<App />);
+      expect(owner()).toBe(accepted ? '' : 'Saved Scout');
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });
 
