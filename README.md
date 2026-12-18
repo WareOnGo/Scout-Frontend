@@ -1,5 +1,7 @@
 # Scout Frontend — Warehouse Submission Form
 
+> **Deployment deferred on 18 December 2026.** Keep this warehouse retry branch off `main` until the team resolves the deletion risk and verifies the deployed API accepts `Idempotency-Key`. See the [follow-up checklist](https://github.com/WareOnGo/Dashboard_Backend/blob/codex/warehouse-retry-20261218/docs/form-rollout.md#deferred-warehouse-retry-release).
+
 A single-purpose, mobile-first form used by WareOnGo field scouts to submit a warehouse
 while standing at the site. One route, one form, one success screen.
 
